@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SynapseFlow — Plateforme de Chatbots &amp; Assistants IA No-Code et API</title>
+    <meta
+      name="description"
+      content="Créez, entraînez et déployez des chatbots et assistants virtuels multilingues (français, arabe, anglais) en no-code ou via API sur WhatsApp, Slack, Messenger et Telegram."
+    />
+    <meta property="og:title" content="SynapseFlow — Plateforme de Chatbots &amp; Assistants IA" />
+    <meta
+      property="og:description"
+      content="Constructeur visuel drag-and-drop, NLP multilingue natif et SDK développeur haute performance."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('synapseflow-theme');
+          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+          document.documentElement.classList.toggle('dark', theme === 'dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F6F8FC] text-slate-900 dark:bg-[#05050A] dark:text-slate-100 antialiased transition-colors duration-200 selection:bg-violet-500/30 selection:text-indigo-950 dark:selection:text-cyan-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

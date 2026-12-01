@@ -1,0 +1,408 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isRuntimeAdminEmail() {
+      return isSignedIn() && request.auth.token.email == 'adhieb416@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isRuntimeAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
+    function getWorkspaceRole(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return isWorkspaceMember(workspaceId) && getWorkspaceRole(workspaceId) in ['owner', 'admin'];
+    }
+
+    function isWorkspaceEditor(workspaceId) {
+      return isWorkspaceMember(workspaceId) && getWorkspaceRole(workspaceId) in ['owner', 'admin', 'editor'];
+    }
+
+    // Startup connection check document (authenticated get only, zero open reads)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'defaultWorkspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'defaultWorkspaceId', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.defaultWorkspaceId is string && data.defaultWorkspaceId.size() >= 1 && data.defaultWorkspaceId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'plan', 'billingCycle', 'billingStatus', 'ssoEnabled', 'ssoDomain', 'messageQuota', 'messagesUsed', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'plan', 'billingCycle', 'billingStatus', 'ssoEnabled', 'ssoDomain', 'messageQuota', 'messagesUsed', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.plan in ['starter', 'pro', 'enterprise'] &&
+        data.billingCycle in ['monthly', 'annual'] &&
+        data.billingStatus in ['trial', 'active', 'past_due'] &&
+        data.ssoEnabled is bool &&
+        data.ssoDomain is string && data.ssoDomain.size() <= 120 &&
+        data.messageQuota is int && data.messageQuota >= 0 && data.messageQuota <= 100000000 &&
+        data.messagesUsed is int && data.messagesUsed >= 0 && data.messagesUsed <= 100000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'workspaceOwnerId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'workspaceOwnerId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.workspaceOwnerId is string && data.workspaceOwnerId.size() >= 1 && data.workspaceOwnerId.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['owner', 'admin', 'editor', 'viewer'] &&
+        data.status in ['active', 'invited'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAgent(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'systemPrompt', 'defaultLanguage', 'channels', 'flowNodes', 'flowEdges', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'description', 'systemPrompt', 'defaultLanguage', 'channels', 'flowNodes', 'flowEdges', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.systemPrompt is string && data.systemPrompt.size() <= 4000 &&
+        data.defaultLanguage in ['auto', 'fr', 'ar', 'en'] &&
+        data.channels is list && data.channels.size() <= 5 && (data.channels.size() == 0 || data.channels[0] is string) &&
+        data.flowNodes is list && data.flowNodes.size() <= 30 && (data.flowNodes.size() == 0 || data.flowNodes[0] is map) &&
+        data.flowEdges is list && data.flowEdges.size() <= 40 && (data.flowEdges.size() == 0 || data.flowEdges[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeDoc(data) {
+      return data.keys().hasAll(['ownerId', 'agentId', 'title', 'sourceType', 'sourceRef', 'contentPreview', 'chunkCount', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'agentId', 'title', 'sourceType', 'sourceRef', 'contentPreview', 'chunkCount', 'status', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.agentId is string && data.agentId.size() >= 1 && data.agentId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.sourceType in ['text', 'pdf_text', 'url', 'notion'] &&
+        data.sourceRef is string && data.sourceRef.size() <= 500 &&
+        data.contentPreview is string && data.contentPreview.size() <= 2000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 500 &&
+        data.status in ['indexed', 'processing'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeChunk(data) {
+      return data.keys().hasAll(['ownerId', 'text', 'embedding', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'text', 'embedding', 'createdAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.embedding is list && data.embedding.size() <= 3072 && (data.embedding.size() == 0 || data.embedding[0] is number) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['ownerId', 'agentId', 'channel', 'visitorName', 'status', 'lastMessage', 'messageCount', 'csatScore', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'agentId', 'channel', 'visitorName', 'status', 'lastMessage', 'messageCount', 'csatScore', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.agentId is string && data.agentId.size() >= 1 && data.agentId.size() <= 128 &&
+        data.channel in ['web', 'whatsapp', 'slack', 'messenger', 'telegram'] &&
+        data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 120 &&
+        data.status in ['bot_active', 'human_handoff', 'resolved'] &&
+        data.lastMessage is string && data.lastMessage.size() <= 500 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 100000 &&
+        data.csatScore is int && data.csatScore >= 0 && data.csatScore <= 5 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConversationMessage(data) {
+      return data.keys().hasAll(['ownerId', 'sender', 'text', 'language', 'latencyMs', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'sender', 'text', 'language', 'latencyMs', 'createdAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.sender in ['user', 'bot', 'agent'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 16 &&
+        data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 120000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidApiKey(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'prefix', 'keyHash', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'prefix', 'keyHash', 'createdAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.prefix is string && data.prefix.size() >= 8 && data.prefix.size() <= 24 &&
+        data.keyHash is string && data.keyHash.size() >= 32 && data.keyHash.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChannelConfig(data) {
+      return data.keys().hasAll(['ownerId', 'channel', 'enabled', 'webhookUrl', 'hmacPrefix', 'verified', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'channel', 'enabled', 'webhookUrl', 'hmacPrefix', 'verified', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.channel in ['whatsapp', 'slack', 'messenger', 'telegram', 'web'] &&
+        data.enabled is bool &&
+        data.webhookUrl is string && data.webhookUrl.size() <= 500 &&
+        data.hmacPrefix is string && data.hmacPrefix.size() <= 32 &&
+        data.verified is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['email', 'company', 'mode', 'language', 'emailDeliveryStatus', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'company', 'mode', 'language', 'emailDeliveryStatus', 'createdAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 254 &&
+        data.company is string && data.company.size() <= 160 &&
+        data.mode in ['trial', 'demo'] &&
+        data.language in ['fr', 'ar', 'en'] &&
+        data.emailDeliveryStatus in ['sent', 'queued', 'error'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['ownerId', 'actorEmail', 'action', 'target', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'actorEmail', 'action', 'target', 'details', 'createdAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 254 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+        data.target is string && data.target.size() >= 1 && data.target.size() <= 160 &&
+        data.details is string && data.details.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isRuntimeAdminEmail();
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUser(incoming()) && incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin()) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultWorkspaceId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /leads/{leadId} {
+      allow create: if isValidId(leadId) && isValidLead(incoming()) && incoming().createdAt == request.time;
+      allow get, update, delete: if isAdmin();
+      allow list: if isRuntimeAdminEmail();
+    }
+
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isWorkspaceMember(workspaceId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+      allow create: if isSignedIn() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+      allow update: if isSignedIn() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        (existing().ownerId == request.auth.uid || isWorkspaceAdmin(workspaceId) || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'plan', 'billingCycle', 'billingStatus', 'ssoEnabled', 'ssoDomain', 'messageQuota', 'messagesUsed', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) &&
+          (request.auth.uid == memberId || isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || resource.data.workspaceOwnerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (memberId == request.auth.uid && incoming().uid == request.auth.uid && incoming().workspaceOwnerId == request.auth.uid && incoming().role == 'owner' &&
+              getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid) ||
+            (isWorkspaceAdmin(workspaceId) && incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+          );
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          (isWorkspaceAdmin(workspaceId) || isAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) &&
+          (isWorkspaceAdmin(workspaceId) || isAdmin()) &&
+          existing().role != 'owner';
+      }
+
+      match /agents/{agentId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(agentId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(agentId) &&
+          isValidAgent(incoming()) &&
+          isWorkspaceEditor(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(agentId) &&
+          isValidAgent(incoming()) &&
+          (isWorkspaceEditor(workspaceId) || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'systemPrompt', 'defaultLanguage', 'channels', 'flowNodes', 'flowEdges', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(agentId) && (isWorkspaceAdmin(workspaceId) || isAdmin());
+      }
+
+      match /knowledgeDocs/{docId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) &&
+          isValidKnowledgeDoc(incoming()) &&
+          isWorkspaceEditor(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) &&
+          isValidKnowledgeDoc(incoming()) &&
+          (isWorkspaceEditor(workspaceId) || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'contentPreview', 'chunkCount', 'status', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) && (isWorkspaceEditor(workspaceId) || isAdmin());
+
+        match /chunks/{chunkId} {
+          allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) && isValidId(chunkId) && (isWorkspaceMember(workspaceId) || isAdmin());
+          allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+          allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) && isValidId(chunkId) &&
+            isValidKnowledgeChunk(incoming()) &&
+            isWorkspaceEditor(workspaceId) &&
+            incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+            incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(docId) && isValidId(chunkId) && (isWorkspaceEditor(workspaceId) || isAdmin());
+        }
+      }
+
+      match /conversations/{convId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) &&
+          isValidConversation(incoming()) &&
+          isWorkspaceEditor(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) &&
+          isValidConversation(incoming()) &&
+          (isWorkspaceEditor(workspaceId) || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (existing().status != 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessage', 'messageCount', 'csatScore', 'updatedAt'])) ||
+            isAdmin()
+          );
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) && (isWorkspaceAdmin(workspaceId) || isAdmin());
+
+        match /messages/{msgId} {
+          allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) && isValidId(msgId) && (isWorkspaceMember(workspaceId) || isAdmin());
+          allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+          allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(convId) && isValidId(msgId) &&
+            isValidConversationMessage(incoming()) &&
+            isWorkspaceEditor(workspaceId) &&
+            incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+            incoming().createdAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      match /apiKeys/{keyId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(keyId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(keyId) &&
+          isValidApiKey(incoming()) &&
+          isWorkspaceAdmin(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(keyId) && (isWorkspaceAdmin(workspaceId) || isAdmin());
+      }
+
+      match /channels/{channelId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(channelId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(channelId) &&
+          isValidChannelConfig(incoming()) &&
+          isWorkspaceAdmin(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(channelId) &&
+          isValidChannelConfig(incoming()) &&
+          (isWorkspaceAdmin(workspaceId) || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().channel == existing().channel &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'webhookUrl', 'hmacPrefix', 'verified', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(channelId) && (isWorkspaceAdmin(workspaceId) || isAdmin());
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(logId) && (isWorkspaceMember(workspaceId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isRuntimeAdminEmail());
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(logId) &&
+          isValidAuditLog(incoming()) &&
+          isWorkspaceEditor(workspaceId) &&
+          incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

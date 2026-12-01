@@ -1,0 +1,6 @@
+{
+  "name": "SynapseFlow",
+  "description": "Plateforme hybride no-code et API pour concevoir, entraîner et déployer des chatbots et assistants virtuels IA multilingues.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

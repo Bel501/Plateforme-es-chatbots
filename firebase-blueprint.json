@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated platform user profile with private email isolation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "defaultWorkspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "defaultWorkspaceId", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Multi-tenant SaaS workspace holding plan, billing, and SSO configuration",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "plan": { "type": "string", "enum": ["starter", "pro", "enterprise"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "billingStatus": { "type": "string", "enum": ["trial", "active", "past_due"] },
+        "ssoEnabled": { "type": "boolean" },
+        "ssoDomain": { "type": "string", "maxLength": 120 },
+        "messageQuota": { "type": "integer" },
+        "messagesUsed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "plan",
+        "billingCycle",
+        "billingStatus",
+        "ssoEnabled",
+        "ssoDomain",
+        "messageQuota",
+        "messagesUsed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Role-based access control entry for a workspace collaborator",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceOwnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["active", "invited"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "workspaceOwnerId", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Agent": {
+      "title": "Agent",
+      "description": "AI chatbot agent with system prompt, omnichannel bindings, and visual flow nodes",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "systemPrompt": { "type": "string", "maxLength": 4000 },
+        "defaultLanguage": { "type": "string", "enum": ["auto", "fr", "ar", "en"] },
+        "channels": { "type": "array" },
+        "flowNodes": { "type": "array" },
+        "flowEdges": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "description",
+        "systemPrompt",
+        "defaultLanguage",
+        "channels",
+        "flowNodes",
+        "flowEdges",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KnowledgeDoc": {
+      "title": "KnowledgeDoc",
+      "description": "Indexed RAG knowledge document with chunk count and source metadata",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sourceType": { "type": "string", "enum": ["text", "pdf_text", "url", "notion"] },
+        "sourceRef": { "type": "string", "maxLength": 500 },
+        "contentPreview": { "type": "string", "maxLength": 2000 },
+        "chunkCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["indexed", "processing"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "agentId",
+        "title",
+        "sourceType",
+        "sourceRef",
+        "contentPreview",
+        "chunkCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KnowledgeChunk": {
+      "title": "KnowledgeChunk",
+      "description": "Vectorized text chunk belonging to a KnowledgeDoc",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "embedding": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "text", "embedding", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Unified inbox thread across Web, WhatsApp, Slack, Messenger, and Telegram",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channel": { "type": "string", "enum": ["web", "whatsapp", "slack", "messenger", "telegram"] },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["bot_active", "human_handoff", "resolved"] },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "messageCount": { "type": "integer" },
+        "csatScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "agentId",
+        "channel",
+        "visitorName",
+        "status",
+        "lastMessage",
+        "messageCount",
+        "csatScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Single message inside an inbox conversation",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["user", "bot", "agent"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "language": { "type": "string", "maxLength": 16 },
+        "latencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sender", "text", "language", "latencyMs", "createdAt"]
+    },
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "Hashed developer API key metadata",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "prefix": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "keyHash": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "prefix", "keyHash", "createdAt"]
+    },
+    "ChannelConfig": {
+      "title": "ChannelConfig",
+      "description": "Omnichannel webhook and integration configuration",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channel": { "type": "string", "enum": ["whatsapp", "slack", "messenger", "telegram", "web"] },
+        "enabled": { "type": "boolean" },
+        "webhookUrl": { "type": "string", "maxLength": 500 },
+        "hmacPrefix": { "type": "string", "maxLength": 32 },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "channel", "enabled", "webhookUrl", "hmacPrefix", "verified", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Trial signup or personalized demo request captured from landing modal",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "company": { "type": "string", "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["trial", "demo"] },
+        "language": { "type": "string", "enum": ["fr", "ar", "en"] },
+        "emailDeliveryStatus": { "type": "string", "enum": ["sent", "queued", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "company", "mode", "language", "emailDeliveryStatus", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable workspace audit trail entry for security, RBAC, API keys, and billing actions",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actorEmail", "action", "target", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents"
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Tenant workspaces"
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace RBAC membership roster"
+    },
+    "/workspaces/{workspaceId}/agents/{agentId}": {
+      "schema": { "$ref": "#/entities/Agent" },
+      "description": "Workspace AI chatbot agents"
+    },
+    "/workspaces/{workspaceId}/knowledgeDocs/{docId}": {
+      "schema": { "$ref": "#/entities/KnowledgeDoc" },
+      "description": "Workspace RAG documents"
+    },
+    "/workspaces/{workspaceId}/knowledgeDocs/{docId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/KnowledgeChunk" },
+      "description": "Embedded chunks for a knowledge document"
+    },
+    "/workspaces/{workspaceId}/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Omnichannel inbox conversations"
+    },
+    "/workspaces/{workspaceId}/conversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ConversationMessage" },
+      "description": "Messages within an inbox conversation"
+    },
+    "/workspaces/{workspaceId}/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "Hashed developer API keys"
+    },
+    "/workspaces/{workspaceId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ChannelConfig" },
+      "description": "Omnichannel webhook configuration"
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Captured trial and demo requests"
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable workspace audit trail logs"
+    }
+  }
+}
