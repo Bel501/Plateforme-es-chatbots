@@ -2064,6 +2064,7 @@ async function startServer() {
 
   // Frontend serving (Vite dev middleware or dist static build)
   if (!IS_PROD) {
+    app.use(express.static(path.resolve(__dirname, 'public')));
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
