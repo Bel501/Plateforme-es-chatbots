@@ -76,7 +76,7 @@ function classifyIntentHeuristic(message: string): { intent: string; wantsHuman:
 }
 
 export async function scoreRagChunks(
-  ai: GoogleGenAI,
+  ai: GoogleGenAI | null,
   queryText: string,
   chunks: ChunkSnapshot[],
   topK = 4
@@ -85,7 +85,7 @@ export async function scoreRagChunks(
 
   let queryVec: number[] = [];
   const hasEmbeddings = chunks.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
-  if (hasEmbeddings) {
+  if (hasEmbeddings && ai) {
     try {
       const embedRes = await ai.models.embedContent({
         model: 'gemini-embedding-2',
@@ -137,7 +137,7 @@ function parseThreshold(configText: string, fallback = 0.72): number {
 }
 
 export async function prepareWorkflowExecution(params: {
-  ai: GoogleGenAI;
+  ai: GoogleGenAI | null;
   message: string;
   history?: Array<{ role: 'user' | 'model'; text: string }>;
   channel?: string;
@@ -395,8 +395,91 @@ function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+async function* streamGroqFallback(
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+  systemInstruction: string
+): AsyncGenerator<{ delta: string; model: string }> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey) return;
+
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...contents.map((c) => ({
+      role: c.role === 'model' ? 'assistant' : 'user',
+      content: c.parts.map((p) => p.text).join('\n'),
+    })),
+  ];
+
+  const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const;
+  let lastErr: unknown = null;
+
+  for (const groqModel of groqModels) {
+    let emitted = false;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages,
+          stream: true,
+          temperature: 0.4,
+          max_tokens: 700,
+        }),
+      });
+      clearTimeout(timer);
+
+      if (!res.ok || !res.body) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(errBody || `Groq HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (dataStr === '[DONE]') break;
+          try {
+            const parsed = JSON.parse(dataStr) as {
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
+            const delta = parsed.choices?.[0]?.delta?.content;
+            if (delta) {
+              emitted = true;
+              yield { delta, model: `groq/${groqModel}` };
+            }
+          } catch {
+            // Ignore partial JSON frame
+          }
+        }
+      }
+      if (emitted) return;
+    } catch (err) {
+      lastErr = err;
+      if (emitted) throw err;
+    }
+  }
+
+  if (lastErr) throw lastErr;
+}
+
 export async function* streamGeminiWithFallback(
-  ai: GoogleGenAI,
+  ai: GoogleGenAI | null,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string,
   isTransientErr: (err: unknown) => boolean
@@ -408,41 +491,53 @@ export async function* streamGeminiWithFallback(
 
   let lastErr: unknown = null;
 
-  for (const cfg of models) {
-    let emitted = false;
-    try {
-      const stream = await raceTimeout(
-        ai.models.generateContentStream({
-          model: cfg.model,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: cfg.thinkingLevel },
-          },
-        }),
-        cfg.timeoutMs
-      );
+  if (ai) {
+    for (const cfg of models) {
+      let emitted = false;
+      try {
+        const stream = await raceTimeout(
+          ai.models.generateContentStream({
+            model: cfg.model,
+            contents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: cfg.thinkingLevel },
+            },
+          }),
+          cfg.timeoutMs
+        );
 
-      const iterator = stream[Symbol.asyncIterator]();
-      while (true) {
-        const nextPromise = iterator.next();
-        const step = emitted
-          ? await nextPromise
-          : await raceTimeout(nextPromise, cfg.timeoutMs);
-        if (step.done) break;
-        const text = step.value?.text;
-        if (text) {
-          emitted = true;
-          yield { delta: text, model: cfg.model };
+        const iterator = stream[Symbol.asyncIterator]();
+        while (true) {
+          const nextPromise = iterator.next();
+          const step = emitted
+            ? await nextPromise
+            : await raceTimeout(nextPromise, cfg.timeoutMs);
+          if (step.done) break;
+          const text = step.value?.text;
+          if (text) {
+            emitted = true;
+            yield { delta: text, model: cfg.model };
+          }
+        }
+        if (emitted) return;
+      } catch (err) {
+        lastErr = err;
+        if (emitted) throw err;
+        if (!isTransientErr(err) && !process.env.GROQ_API_KEY?.trim()) {
+          throw err;
         }
       }
-      if (emitted) return;
-    } catch (err) {
-      lastErr = err;
-      if (emitted || !isTransientErr(err)) {
-        throw err;
-      }
     }
+  }
+
+  if (process.env.GROQ_API_KEY?.trim()) {
+    let emittedGroq = false;
+    for await (const chunk of streamGroqFallback(contents, systemInstruction)) {
+      emittedGroq = true;
+      yield chunk;
+    }
+    if (emittedGroq) return;
   }
 
   throw lastErr || new Error('TIMEOUT_503 high demand');

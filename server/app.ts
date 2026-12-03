@@ -42,11 +42,9 @@ const DEFAULT_PORT = Number(process.env.PORT || 3000);
 // Lazy-initialized Gemini client — strictly server-side
 let geminiClient: GoogleGenAI | null = null;
 
-function getGeminiClient(): GoogleGenAI {
+function tryGetGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY non configurée sur le serveur.');
-  }
+  if (!apiKey) return null;
   if (!geminiClient) {
     geminiClient = new GoogleGenAI({
       apiKey,
@@ -58,6 +56,22 @@ function getGeminiClient(): GoogleGenAI {
     });
   }
   return geminiClient;
+}
+
+function getGeminiClient(): GoogleGenAI {
+  const client = tryGetGeminiClient();
+  if (!client) {
+    throw new Error('GEMINI_API_KEY non configurée sur le serveur.');
+  }
+  return client;
+}
+
+function getOptionalChatClient(): GoogleGenAI | null {
+  const client = tryGetGeminiClient();
+  if (!client && !process.env.GROQ_API_KEY?.trim()) {
+    throw new Error('GEMINI_API_KEY non configurée sur le serveur.');
+  }
+  return client;
 }
 
 function isTransientUpstreamError(err: unknown): boolean {
@@ -178,47 +192,115 @@ function writeDemoCache(
   demoResponseCache.set(key, { ...value, expiresAt: Date.now() + DEMO_CACHE_TTL_MS });
 }
 
-async function generateTextWithFallback(
-  ai: GoogleGenAI,
+async function generateWithGroqFallback(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string
 ): Promise<{ text: string; model: string }> {
-  let primaryErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey) {
+    throw new Error('GROQ_API_KEY non configurée.');
+  }
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...contents.map((c) => ({
+      role: c.role === 'model' ? 'assistant' : 'user',
+      content: c.parts.map((p) => p.text).join('\n'),
+    })),
+  ];
+
+  let lastErr: unknown = null;
+  for (const groqModel of ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const) {
     try {
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages,
+          temperature: 0.4,
+          max_tokens: 700,
         }),
-        6000
-      );
-      return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(txt || `Groq HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data.choices?.[0]?.message?.content?.trim() || '';
+      if (text) return { text, model: `groq/${groqModel}` };
     } catch (err) {
-      primaryErr = err;
-      if (!isTransientUpstreamError(err)) throw err;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
+      lastErr = err;
     }
   }
-  if (!isTransientUpstreamError(primaryErr)) {
-    throw primaryErr;
+  throw lastErr || new Error('Groq indisponible.');
+}
+
+async function generateTextWithFallback(
+  ai: GoogleGenAI | null,
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+  systemInstruction: string
+): Promise<{ text: string; model: string }> {
+  let primaryErr: unknown = null;
+  if (ai) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-3.1-flash-lite',
+            contents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            },
+          }),
+          6000
+        );
+        return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
+      } catch (err) {
+        primaryErr = err;
+        if (!isTransientUpstreamError(err) && !process.env.GROQ_API_KEY?.trim()) throw err;
+        if (attempt === 0 && isTransientUpstreamError(err)) {
+          await new Promise((r) => setTimeout(r, 400));
+        } else {
+          break;
+        }
+      }
+    }
+
+    if (isTransientUpstreamError(primaryErr)) {
+      try {
+        const fallbackResponse = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+          7000
+        );
+        return { text: fallbackResponse.text?.trim() || '', model: 'gemini-4-hydrogen' };
+      } catch (fallbackErr) {
+        primaryErr = fallbackErr;
+      }
+    }
   }
-  const fallbackResponse = await withTimeout(
-    ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    }),
-    7000
-  );
-  return { text: fallbackResponse.text?.trim() || '', model: 'gemini-4-hydrogen' };
+
+  if (process.env.GROQ_API_KEY?.trim()) {
+    return generateWithGroqFallback(contents, systemInstruction);
+  }
+
+  throw primaryErr || new Error('TIMEOUT_503 high demand');
 }
 
 async function extractPdfTextWithGemini(ai: GoogleGenAI, base64Pdf: string): Promise<string> {
@@ -565,6 +647,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
     res.json({
       ok: true,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
       stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
       stripeWebhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
       emailConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
@@ -727,7 +810,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       const agents = workspaceId ? getWorkspaceAgents(workspaceId) : [];
       const agent = agents.find((a) => a.id === agentId) || agents[0];
       const chunks = workspaceId ? getWorkspaceChunks(workspaceId) : [];
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
 
       const prepared = await prepareWorkflowExecution({
         ai,
@@ -884,7 +967,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         return;
       }
 
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const channel = typeof body.channel === 'string' ? body.channel : 'Web Widget';
       const cacheKey = getDemoCacheKey({
         message,
@@ -1007,7 +1090,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         return;
       }
 
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const channel = typeof body.channel === 'string' ? body.channel : 'Web Widget';
       const cacheKey = getDemoCacheKey({
         message,
@@ -1790,7 +1873,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         return;
       }
 
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const agents = getWorkspaceAgents(keyRecord.workspaceId);
       const agent = agents.find((a) => a.id === body.agentId) || agents[0];
       const chunks = getWorkspaceChunks(keyRecord.workspaceId);
@@ -1982,7 +2065,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       }
 
       const started = Date.now();
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const agents = workspaceId ? getWorkspaceAgents(workspaceId) : [];
       const agent = agents[0];
       const chunks = workspaceId ? getWorkspaceChunks(workspaceId) : [];
@@ -2087,7 +2170,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       }
 
       const started = Date.now();
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const agents = workspaceId ? getWorkspaceAgents(workspaceId) : [];
       const agent = agents[0];
       const chunks = workspaceId ? getWorkspaceChunks(workspaceId) : [];
@@ -2200,7 +2283,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       }
 
       const started = Date.now();
-      const ai = getGeminiClient();
+      const ai = getOptionalChatClient();
       const agents = workspaceId ? getWorkspaceAgents(workspaceId) : [];
       const agent = agents[0];
       const chunks = workspaceId ? getWorkspaceChunks(workspaceId) : [];
