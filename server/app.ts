@@ -136,22 +136,6 @@ async function generateTextWithFallback(
   try {
     const response = await withTimeout(
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      }),
-      10000
-    );
-    return { text: response.text?.trim() || '', model: 'gemini-4-hydrogen' };
-  } catch (primaryErr) {
-    if (!isTransientUpstreamError(primaryErr)) {
-      throw primaryErr;
-    }
-    const fallbackResponse = await withTimeout(
-      ai.models.generateContent({
         model: 'gemini-3.1-flash-lite',
         contents,
         config: {
@@ -159,9 +143,25 @@ async function generateTextWithFallback(
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       }),
-      10000
+      6500
     );
-    return { text: fallbackResponse.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
+    return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
+  } catch (primaryErr) {
+    if (!isTransientUpstreamError(primaryErr)) {
+      throw primaryErr;
+    }
+    const fallbackResponse = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      }),
+      7500
+    );
+    return { text: fallbackResponse.text?.trim() || '', model: 'gemini-4-hydrogen' };
   }
 }
 

@@ -186,6 +186,12 @@ export default function InteractiveDemoSection() {
         // Streaming interrupted — fall through to standard JSON endpoint
       }
 
+      if (!streamText.trim() && streamError) {
+        setErrorMsg(streamError);
+        setMessages((prev) => prev.filter((m) => m.id !== botId));
+        return;
+      }
+
       if (!streamText.trim()) {
         const fallbackRes = await fetch('/api/ai/chat', {
           method: 'POST',

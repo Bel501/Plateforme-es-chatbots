@@ -379,82 +379,71 @@ Règles :
   };
 }
 
+function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('TIMEOUT_503 high demand')), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function* streamGeminiWithFallback(
   ai: GoogleGenAI,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string,
   isTransientErr: (err: unknown) => boolean
 ): AsyncGenerator<{ delta: string; model: string }> {
+  const models: Array<{ model: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen'; thinkingLevel: ThinkingLevel; timeoutMs: number }> = [
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 6500 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 7500 },
+  ];
+
   let lastErr: unknown = null;
 
-  // 1. Primary streaming model: gemini-4-hydrogen
-  let emittedPrimary = false;
-  try {
-    const stream = await ai.models.generateContentStream({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
-    for await (const chunk of stream) {
-      if (chunk.text) {
-        emittedPrimary = true;
-        yield { delta: chunk.text, model: 'gemini-4-hydrogen' };
+  for (const cfg of models) {
+    let emitted = false;
+    try {
+      const stream = await raceTimeout(
+        ai.models.generateContentStream({
+          model: cfg.model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: cfg.thinkingLevel },
+          },
+        }),
+        cfg.timeoutMs
+      );
+
+      const iterator = stream[Symbol.asyncIterator]();
+      while (true) {
+        const nextPromise = iterator.next();
+        const step = emitted
+          ? await nextPromise
+          : await raceTimeout(nextPromise, cfg.timeoutMs);
+        if (step.done) break;
+        const text = step.value?.text;
+        if (text) {
+          emitted = true;
+          yield { delta: text, model: cfg.model };
+        }
+      }
+      if (emitted) return;
+    } catch (err) {
+      lastErr = err;
+      if (emitted || !isTransientErr(err)) {
+        throw err;
       }
     }
-    if (emittedPrimary) return;
-  } catch (err) {
-    lastErr = err;
-    if (emittedPrimary || !isTransientErr(err)) {
-      throw err;
-    }
   }
 
-  // 2. Immediate fallback streaming model: gemini-3.1-flash-lite
-  let emittedFallback = false;
-  try {
-    const fallbackStream = await ai.models.generateContentStream({
-      model: 'gemini-3.1-flash-lite',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-      },
-    });
-    for await (const chunk of fallbackStream) {
-      if (chunk.text) {
-        emittedFallback = true;
-        yield { delta: chunk.text, model: 'gemini-3.1-flash-lite' };
-      }
-    }
-    if (emittedFallback) return;
-  } catch (err) {
-    lastErr = err;
-    if (emittedFallback || !isTransientErr(err)) {
-      throw err;
-    }
-  }
-
-  // 3. Final non-streaming fallback on gemini-3.1-flash-lite
-  try {
-    const res = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-      },
-    });
-    const text = res.text?.trim() || '';
-    if (text) {
-      yield { delta: text, model: 'gemini-3.1-flash-lite' };
-      return;
-    }
-  } catch (fallbackErr) {
-    lastErr = fallbackErr;
-  }
-
-  throw lastErr || new Error('Le moteur IA est temporairement indisponible.');
+  throw lastErr || new Error('TIMEOUT_503 high demand');
 }
