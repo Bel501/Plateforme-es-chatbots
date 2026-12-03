@@ -48,6 +48,7 @@ export default function InteractiveDemoSection() {
   const listRef = useRef<HTMLDivElement>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const lastQueryRef = useRef<string>('');
 
   useEffect(() => {
     setMessages((prev) => {
@@ -75,6 +76,7 @@ export default function InteractiveDemoSection() {
   const sendMessage = async (textToSend: string) => {
     const clean = textToSend.trim();
     if (!clean || typing) return;
+    lastQueryRef.current = clean;
 
     const userMsg: ChatMessage = {
       id: Date.now(),
@@ -507,10 +509,22 @@ export default function InteractiveDemoSection() {
             {errorMsg && (
               <div
                 role="alert"
-                className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300"
               >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+                {lastQueryRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => void sendMessage(lastQueryRef.current)}
+                    disabled={typing}
+                    className="rounded-lg border border-rose-500/40 bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-white dark:bg-slate-900/70 dark:text-rose-200 dark:hover:bg-slate-900"
+                  >
+                    Réessayer
+                  </button>
+                )}
               </div>
             )}
           </div>
