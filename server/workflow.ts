@@ -395,6 +395,51 @@ function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+let cachedGroqModels: { keyHash: string; models: string[]; expiresAt: number } | null = null;
+
+export async function resolveGroqModels(groqKey: string): Promise<string[]> {
+  const keySig = groqKey.slice(-8);
+  if (cachedGroqModels && cachedGroqModels.keyHash === keySig && Date.now() < cachedGroqModels.expiresAt) {
+    return cachedGroqModels.models;
+  }
+  const fallback = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      signal: ctrl.signal,
+      headers: { Authorization: `Bearer ${groqKey}` },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return fallback;
+    const data = (await res.json()) as {
+      data?: Array<{ id?: string; active?: boolean }>;
+    };
+    const allIds = (data.data || [])
+      .filter((m) => m.id && m.active !== false)
+      .map((m) => m.id as string)
+      .filter((id) => !/(whisper|tts|orpheus|guard|safeguard|embed|vision-preview)/i.test(id));
+    if (allIds.length === 0) return fallback;
+
+    const preference = [
+      'llama-3.3-70b-versatile',
+      'llama-3.1-8b-instant',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3-32b',
+    ];
+    const sorted = [
+      ...preference.filter((p) => allIds.includes(p)),
+      ...allIds.filter((id) => !preference.includes(id)),
+    ].slice(0, 4);
+    cachedGroqModels = { keyHash: keySig, models: sorted, expiresAt: Date.now() + 10 * 60_000 };
+    return sorted;
+  } catch {
+    return fallback;
+  }
+}
+
 async function* streamGroqFallback(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string
@@ -410,7 +455,7 @@ async function* streamGroqFallback(
     })),
   ];
 
-  const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const;
+  const groqModels = await resolveGroqModels(groqKey);
   let lastErr: unknown = null;
 
   for (const groqModel of groqModels) {
@@ -484,10 +529,13 @@ export async function* streamGeminiWithFallback(
   systemInstruction: string,
   isTransientErr: (err: unknown) => boolean
 ): AsyncGenerator<{ delta: string; model: string }> {
-  const models: Array<{ model: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen'; thinkingLevel: ThinkingLevel; timeoutMs: number }> = [
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 6500 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 7500 },
-  ];
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  const models: Array<{ model: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen'; thinkingLevel: ThinkingLevel; timeoutMs: number }> = hasGroq
+    ? [{ model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 4500 }]
+    : [
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 6500 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 7500 },
+      ];
 
   let lastErr: unknown = null;
 
@@ -524,14 +572,14 @@ export async function* streamGeminiWithFallback(
       } catch (err) {
         lastErr = err;
         if (emitted) throw err;
-        if (!isTransientErr(err) && !process.env.GROQ_API_KEY?.trim()) {
+        if (!isTransientErr(err) && !hasGroq) {
           throw err;
         }
       }
     }
   }
 
-  if (process.env.GROQ_API_KEY?.trim()) {
+  if (hasGroq) {
     let emittedGroq = false;
     for await (const chunk of streamGroqFallback(contents, systemInstruction)) {
       emittedGroq = true;

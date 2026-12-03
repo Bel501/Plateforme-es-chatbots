@@ -33,6 +33,7 @@ import {
   cosineSimilarity,
   detectLanguageCode,
   prepareWorkflowExecution,
+  resolveGroqModels,
   streamGeminiWithFallback,
 } from './workflow.ts';
 import { buildEmbedWidgetScript } from './widget.ts';
@@ -208,8 +209,9 @@ async function generateWithGroqFallback(
     })),
   ];
 
+  const groqModels = await resolveGroqModels(groqKey);
   let lastErr: unknown = null;
-  for (const groqModel of ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] as const) {
+  for (const groqModel of groqModels) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -249,9 +251,12 @@ async function generateTextWithFallback(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string
 ): Promise<{ text: string; model: string }> {
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
   let primaryErr: unknown = null;
+
   if (ai) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const maxAttempts = hasGroq ? 1 : 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const response = await withTimeout(
           ai.models.generateContent({
@@ -262,13 +267,13 @@ async function generateTextWithFallback(
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             },
           }),
-          6000
+          hasGroq ? 4500 : 6000
         );
         return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
       } catch (err) {
         primaryErr = err;
-        if (!isTransientUpstreamError(err) && !process.env.GROQ_API_KEY?.trim()) throw err;
-        if (attempt === 0 && isTransientUpstreamError(err)) {
+        if (!isTransientUpstreamError(err) && !hasGroq) throw err;
+        if (attempt === 0 && maxAttempts > 1 && isTransientUpstreamError(err)) {
           await new Promise((r) => setTimeout(r, 400));
         } else {
           break;
@@ -276,7 +281,7 @@ async function generateTextWithFallback(
       }
     }
 
-    if (isTransientUpstreamError(primaryErr)) {
+    if (!hasGroq && isTransientUpstreamError(primaryErr)) {
       try {
         const fallbackResponse = await withTimeout(
           ai.models.generateContent({
@@ -296,7 +301,7 @@ async function generateTextWithFallback(
     }
   }
 
-  if (process.env.GROQ_API_KEY?.trim()) {
+  if (hasGroq) {
     return generateWithGroqFallback(contents, systemInstruction);
   }
 
