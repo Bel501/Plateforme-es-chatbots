@@ -31,7 +31,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SynapseFlow server listening on http://0.0.0.0:${PORT}`);
+    console.log(`TuniFlow server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

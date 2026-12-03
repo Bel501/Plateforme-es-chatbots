@@ -1,24 +1,18 @@
 import type { MouseEvent } from 'react';
 import { PLATFORM_NAME, CONTACT_EMAIL } from '../../config/platform';
 import { useLanguage } from '../../contexts/LanguageContext';
-import type { ThemeMode } from '../../hooks/useTheme';
 import LanguageSwitcher from '../ui/LanguageSwitcher';
 import type { LegalTab } from '../ui/LegalModal';
 import SocialShareBar from '../ui/SocialShareBar';
-import ThemeToggle from '../ui/ThemeToggle';
 
 interface FooterProps {
   onNavigate: (href: string) => void;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
   onOpenLegal: (tab: LegalTab) => void;
   onOpenStudio: () => void;
 }
 
 export default function Footer({
   onNavigate,
-  theme,
-  onToggleTheme,
   onOpenLegal,
   onOpenStudio,
 }: FooterProps) {
@@ -147,7 +141,6 @@ export default function Footer({
           <p>© {year} {PLATFORM_NAME}. {t.footer.rights}</p>
           <div className="flex flex-wrap items-center gap-3">
             <LanguageSwitcher variant="inline" />
-            <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="inline" />
           </div>
         </div>
       </div>

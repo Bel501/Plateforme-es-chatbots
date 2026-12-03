@@ -3,16 +3,26 @@ import { Menu, X } from 'lucide-react';
 import { PLATFORM_NAME } from '../../config/platform';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLanguage } from '../../contexts/LanguageContext';
+import type { ThemeMode } from '../../hooks/useTheme';
 import MagneticButton from '../ui/MagneticButton';
+import ThemeToggle from '../ui/ThemeToggle';
 import type { ModalMode } from '../ui/TrialModal';
 
 interface NavbarProps {
   onNavigate: (href: string) => void;
   onOpenModal: (mode: ModalMode) => void;
   onOpenStudio: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
-export default function Navbar({ onNavigate, onOpenModal, onOpenStudio }: NavbarProps) {
+export default function Navbar({
+  onNavigate,
+  onOpenModal,
+  onOpenStudio,
+  theme,
+  onToggleTheme,
+}: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user } = useAuth();
   const { t } = useLanguage();
@@ -64,8 +74,9 @@ export default function Navbar({ onNavigate, onOpenModal, onOpenStudio }: Navbar
           </button>
         </nav>
 
-        {/* Zone 3 : Action primaire unique */}
-        <div className="hidden items-center shrink-0 md:flex">
+        {/* Zone 3 : Mode sombre/clair + Action primaire */}
+        <div className="hidden items-center gap-3 shrink-0 md:flex">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="header" />
           <MagneticButton
             onClick={() => (user ? onOpenStudio() : onOpenModal('trial'))}
             className="rounded-xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-600/25 hover:brightness-110"
@@ -74,15 +85,18 @@ export default function Navbar({ onNavigate, onOpenModal, onOpenStudio }: Navbar
           </MagneticButton>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setMobileOpen((prev) => !prev)}
-          aria-expanded={mobileOpen}
-          aria-label={mobileOpen ? t.nav.closeMenu : t.nav.openMenu}
-          className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-white/10 md:hidden"
-        >
-          {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-        </button>
+        <div className="flex items-center gap-2 md:hidden">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="header" />
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-expanded={mobileOpen}
+            aria-label={mobileOpen ? t.nav.closeMenu : t.nav.openMenu}
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-white/10"
+          >
+            {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+          </button>
+        </div>
       </div>
 
       {mobileOpen && (

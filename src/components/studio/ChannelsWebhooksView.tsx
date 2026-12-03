@@ -71,7 +71,7 @@ export default function ChannelsWebhooksView({
 
   // 1-Line Embeddable Widget Studio Configurator
   const [widgetAgentId, setWidgetAgentId] = useState(agents[0]?.id || 'agt_support_fr_ar');
-  const [widgetTitle, setWidgetTitle] = useState('SynapseFlow Copilot');
+  const [widgetTitle, setWidgetTitle] = useState('TuniFlow Copilot');
   const [widgetColor, setWidgetColor] = useState('#7c3aed');
   const [widgetLogo, setWidgetLogo] = useState('');
   const [widgetWelcome, setWidgetWelcome] = useState(

@@ -14,7 +14,7 @@ export async function recordAuditLog(params: {
   try {
     await setDoc(doc(db, 'workspaces', params.workspaceId, 'auditLogs', logId), {
       ownerId: params.ownerId,
-      actorEmail: (params.actorEmail || 'system@synapseflow.io').slice(0, 254),
+      actorEmail: (params.actorEmail || 'system@tuniflow.tn').slice(0, 254),
       action: params.action.slice(0, 100),
       target: params.target.slice(0, 160),
       details: params.details.slice(0, 500),

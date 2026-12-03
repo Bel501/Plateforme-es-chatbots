@@ -342,12 +342,12 @@ export async function prepareWorkflowExecution(params: {
   const baseSystem =
     typeof params.systemPrompt === 'string' && params.systemPrompt.trim()
       ? params.systemPrompt.trim()
-      : `Tu es l'assistant IA officiel de SynapseFlow, une plateforme SaaS hybride no-code et API pour créer des chatbots multilingues (Français, Arabe standard/dialectes, Anglais).
+      : `Tu es l'assistant IA officiel de TuniFlow, une plateforme SaaS tunisienne hybride no-code et API pour créer des chatbots multilingues (Français, Arabe standard, Derja tunisienne, Anglais).
 Canal actuel : ${channel}.
 Règles :
-- Réponds toujours dans la langue de l'utilisateur (français, arabe ou anglais).
+- Réponds toujours dans la langue de l'utilisateur (français, arabe, derja ou anglais).
 - Sois précis, concis (3-5 phrases max), professionnel et orienté solution.
-- Mentionne les capacités clés si pertinent : constructeur visuel drag-and-drop, RAG vectoriel (PDF/URL/Notion), widget web 1-ligne, intégrations WhatsApp Business / Slack / Messenger / Telegram avec webhooks HMAC-SHA256, API REST & SDK TypeScript/Python, hébergement UE conforme RGPD (AES-256).
+- Mentionne les capacités clés si pertinent : constructeur visuel drag-and-drop, RAG vectoriel (PDF/URL/Notion), widget web 1-ligne, intégrations WhatsApp Business / Slack / Messenger / Telegram avec webhooks HMAC-SHA256, API REST & SDK TypeScript/Python, hébergement sécurisé conforme RGPD (AES-256).
 - Plans tarifaires : Essai gratuit 14 jours (5 000 messages), Starter 29€/mois (23€/mois annuel), Pro 89€/mois (71€/mois annuel), Enterprise 299€/mois (239€/mois annuel, SSO SAML, RBAC).`;
 
   const history = Array.isArray(params.history) ? params.history.slice(-8) : [];
@@ -385,6 +385,10 @@ export async function* streamGeminiWithFallback(
   systemInstruction: string,
   isTransientErr: (err: unknown) => boolean
 ): AsyncGenerator<{ delta: string; model: string }> {
+  let lastErr: unknown = null;
+
+  // 1. Primary streaming model: gemini-4-hydrogen
+  let emittedPrimary = false;
   try {
     const stream = await ai.models.generateContentStream({
       model: 'gemini-4-hydrogen',
@@ -396,11 +400,21 @@ export async function* streamGeminiWithFallback(
     });
     for await (const chunk of stream) {
       if (chunk.text) {
+        emittedPrimary = true;
         yield { delta: chunk.text, model: 'gemini-4-hydrogen' };
       }
     }
+    if (emittedPrimary) return;
   } catch (err) {
-    if (!isTransientErr(err)) throw err;
+    lastErr = err;
+    if (emittedPrimary || !isTransientErr(err)) {
+      throw err;
+    }
+  }
+
+  // 2. Immediate fallback streaming model: gemini-3.1-flash-lite
+  let emittedFallback = false;
+  try {
     const fallbackStream = await ai.models.generateContentStream({
       model: 'gemini-3.1-flash-lite',
       contents,
@@ -411,8 +425,36 @@ export async function* streamGeminiWithFallback(
     });
     for await (const chunk of fallbackStream) {
       if (chunk.text) {
+        emittedFallback = true;
         yield { delta: chunk.text, model: 'gemini-3.1-flash-lite' };
       }
     }
+    if (emittedFallback) return;
+  } catch (err) {
+    lastErr = err;
+    if (emittedFallback || !isTransientErr(err)) {
+      throw err;
+    }
   }
+
+  // 3. Final non-streaming fallback on gemini-3.1-flash-lite
+  try {
+    const res = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite',
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      },
+    });
+    const text = res.text?.trim() || '';
+    if (text) {
+      yield { delta: text, model: 'gemini-3.1-flash-lite' };
+      return;
+    }
+  } catch (fallbackErr) {
+    lastErr = fallbackErr;
+  }
+
+  throw lastErr || new Error('Le moteur IA est temporairement indisponible.');
 }

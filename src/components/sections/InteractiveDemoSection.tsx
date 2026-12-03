@@ -96,87 +96,92 @@ export default function InteractiveDemoSection() {
     setTyping(true);
 
     try {
-      const res = await fetch('/api/ai/chat/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: clean,
-          history: nextHistory,
-          channel,
-          locale: lang,
-        }),
-      });
-
-      if (!res.ok || !res.body) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setErrorMsg(errData.error || 'Le moteur IA serveur a renvoyé une erreur.');
-        setMessages((prev) => prev.filter((m) => m.id !== botId));
-        return;
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let streamText = '';
-      let metaInfo: {
-        citations?: RagCitation[];
-        confidencePct?: number;
-        language?: string;
-        latencyMs?: number;
-      } = {};
+      let streamError = '';
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        let currentEvent = '';
+      try {
+        const res = await fetch('/api/ai/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            history: nextHistory,
+            channel,
+            locale: lang,
+          }),
+        });
 
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            try {
-              const payload = JSON.parse(line.slice(5).trim()) as {
-                delta?: string;
-                citations?: RagCitation[];
-                confidencePct?: number;
-                language?: string;
-                latencyMs?: number;
-                error?: string;
-              };
-              if (currentEvent === 'meta') {
-                metaInfo = { ...metaInfo, ...payload };
-              } else if (currentEvent === 'token' && payload.delta) {
-                streamText += payload.delta;
-                setMessages((prev) =>
-                  prev.map((m) => (m.id === botId ? { ...m, text: streamText } : m))
-                );
-              } else if (currentEvent === 'done') {
-                metaInfo = { ...metaInfo, ...payload };
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === botId
-                      ? {
-                          ...m,
-                          text: streamText || m.text,
-                          citations: metaInfo.citations,
-                          confidencePct: metaInfo.confidencePct,
-                          meta: `${metaInfo.language || lang.toUpperCase()} · ${channel} · ${metaInfo.latencyMs ?? 180} ms`,
-                        }
-                      : m
-                  )
-                );
-              } else if (currentEvent === 'error' && payload.error) {
-                setErrorMsg(payload.error);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && res.body && ct.includes('text/event-stream')) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let metaInfo: {
+            citations?: RagCitation[];
+            confidencePct?: number;
+            language?: string;
+            latencyMs?: number;
+          } = {};
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+            let currentEvent = '';
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (line.startsWith('event:')) {
+                currentEvent = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                try {
+                  const payload = JSON.parse(line.slice(5).trim()) as {
+                    delta?: string;
+                    citations?: RagCitation[];
+                    confidencePct?: number;
+                    language?: string;
+                    latencyMs?: number;
+                    error?: string;
+                  };
+                  if (currentEvent === 'meta') {
+                    metaInfo = { ...metaInfo, ...payload };
+                  } else if (currentEvent === 'token' && payload.delta) {
+                    streamText += payload.delta;
+                    setMessages((prev) =>
+                      prev.map((m) => (m.id === botId ? { ...m, text: streamText } : m))
+                    );
+                  } else if (currentEvent === 'done') {
+                    metaInfo = { ...metaInfo, ...payload };
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.id === botId
+                          ? {
+                              ...m,
+                              text: streamText || m.text,
+                              citations: metaInfo.citations,
+                              confidencePct: metaInfo.confidencePct,
+                              meta: `${metaInfo.language || lang.toUpperCase()} · ${channel} · ${metaInfo.latencyMs ?? 180} ms`,
+                            }
+                          : m
+                      )
+                    );
+                  } else if (currentEvent === 'error' && payload.error) {
+                    streamError = payload.error;
+                  }
+                } catch {
+                  // Ignore partial frame
+                }
               }
-            } catch {
-              // Ignore partial frame
             }
           }
+        } else if (ct.includes('application/json')) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errData.error) streamError = errData.error;
         }
+      } catch {
+        // Streaming interrupted — fall through to standard JSON endpoint
       }
 
       if (!streamText.trim()) {
@@ -190,6 +195,16 @@ export default function InteractiveDemoSection() {
             locale: lang,
           }),
         });
+        const fallbackCt = (fallbackRes.headers.get('content-type') || '').toLowerCase();
+        if (!fallbackCt.includes('application/json')) {
+          setErrorMsg(
+            streamError ||
+              'Le backend IA (/api/ai/chat) n’est pas actif sur cet hébergement. Déployez le dépôt avec les fonctions Netlify et ajoutez GEMINI_API_KEY.'
+          );
+          setMessages((prev) => prev.filter((m) => m.id !== botId));
+          return;
+        }
+
         const fallbackData = (await fallbackRes.json().catch(() => ({}))) as {
           text?: string;
           language?: string;
@@ -199,6 +214,7 @@ export default function InteractiveDemoSection() {
           error?: string;
         };
         if (fallbackRes.ok && fallbackData.text) {
+          setErrorMsg('');
           setMessages((prev) =>
             prev.map((m) =>
               m.id === botId
@@ -213,7 +229,11 @@ export default function InteractiveDemoSection() {
             )
           );
         } else {
-          setErrorMsg(fallbackData.error || 'Le serveur IA est inaccessible.');
+          setErrorMsg(
+            fallbackData.error ||
+              streamError ||
+              `Le moteur IA a répondu avec l'erreur ${fallbackRes.status}.`
+          );
           setMessages((prev) => prev.filter((m) => m.id !== botId));
         }
       }

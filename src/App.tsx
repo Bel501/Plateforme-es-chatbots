@@ -12,7 +12,6 @@ import ScrollProgress from './components/ui/ScrollProgress';
 import TrialModal, { type ModalMode } from './components/ui/TrialModal';
 import LegalModal, { type LegalTab } from './components/ui/LegalModal';
 import LanguageSwitcher from './components/ui/LanguageSwitcher';
-import ThemeToggle from './components/ui/ThemeToggle';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
 import StudioShell from './components/studio/StudioShell';
@@ -211,6 +210,8 @@ export default function App() {
         onNavigate={handleNavigate}
         onOpenModal={openModal}
         onOpenStudio={() => setViewMode('studio')}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
       <main>
@@ -232,14 +233,11 @@ export default function App() {
 
       <Footer
         onNavigate={handleNavigate}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         onOpenLegal={openLegal}
         onOpenStudio={() => setViewMode('studio')}
       />
 
       <LanguageSwitcher variant="floating" />
-      <ThemeToggle theme={theme} onToggle={toggleTheme} />
 
       <TrialModal
         isOpen={modalState.open}

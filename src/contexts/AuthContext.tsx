@@ -154,7 +154,7 @@ async function bootstrapUserWorkspace(firebaseUser: User): Promise<string> {
     firebaseUser.email?.split('@')[0] ||
     'Fondateur'
   ).slice(0, 120);
-  const email = firebaseUser.email || `${firebaseUser.uid}@synapseflow.local`;
+  const email = firebaseUser.email || `${firebaseUser.uid}@tuniflow.local`;
   const ts = serverTimestamp();
 
   // Batch 1: User profile + Workspace + Owner Member

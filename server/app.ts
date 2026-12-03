@@ -73,8 +73,21 @@ function isTransientUpstreamError(err: unknown): boolean {
 
 function extractReadableError(err: unknown, fallback = 'Erreur du moteur IA.'): string {
   const raw = err instanceof Error ? err.message : String(err || fallback);
+  if (
+    raw.includes('high demand') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('"code": 503') ||
+    raw.includes('"code":503')
+  ) {
+    return 'Le moteur IA est temporairement saturé. Veuillez réessayer dans quelques secondes.';
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('"code": 429') || raw.includes('"code":429')) {
+    return 'Limite de requêtes Gemini atteinte. Réessayez dans un instant.';
+  }
   try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string; code?: number } };
+    const jsonStart = raw.indexOf('{');
+    const jsonCandidate = jsonStart >= 0 ? raw.slice(jsonStart) : raw;
+    const parsed = JSON.parse(jsonCandidate) as { error?: { message?: string } };
     if (parsed?.error?.message) {
       return parsed.error.message;
     }
@@ -104,35 +117,27 @@ async function generateTextWithFallback(
   systemInstruction: string
 ): Promise<{ text: string; model: string }> {
   try {
-    const response = await withRetry(
-      () =>
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        }),
-      1
-    );
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
     return { text: response.text?.trim() || '', model: 'gemini-4-hydrogen' };
   } catch (primaryErr) {
     if (!isTransientUpstreamError(primaryErr)) {
       throw primaryErr;
     }
-    const fallbackResponse = await withRetry(
-      () =>
-        ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
-        }),
-      1
-    );
+    const fallbackResponse = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite',
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      },
+    });
     return { text: fallbackResponse.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
   }
 }
@@ -245,9 +250,9 @@ const PLAN_CATALOG: Record<
   'starter' | 'pro' | 'enterprise',
   { name: string; monthlyCents: number; yearlyCents: number; quota: number }
 > = {
-  starter: { name: 'SynapseFlow Starter', monthlyCents: 2900, yearlyCents: 27600, quota: 10000 },
-  pro: { name: 'SynapseFlow Pro', monthlyCents: 8900, yearlyCents: 85200, quota: 100000 },
-  enterprise: { name: 'SynapseFlow Enterprise', monthlyCents: 29900, yearlyCents: 286800, quota: 1000000 },
+  starter: { name: 'TuniFlow Starter', monthlyCents: 2900, yearlyCents: 27600, quota: 10000 },
+  pro: { name: 'TuniFlow Pro', monthlyCents: 8900, yearlyCents: 85200, quota: 100000 },
+  enterprise: { name: 'TuniFlow Enterprise', monthlyCents: 29900, yearlyCents: 286800, quota: 1000000 },
 };
 
 function isPrivateOrDisallowedIp(ip: string): boolean {
@@ -557,7 +562,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       res.json({
         agentId,
         workspaceId: findDefaultWorkspaceId() || '',
-        title: 'SynapseFlow Copilot',
+        title: 'TuniFlow Copilot',
         primaryColor: '#7c3aed',
         logoUrl: '',
         welcomeMessage: 'Bonjour ! Comment puis-je vous aider aujourd’hui ?',
@@ -588,7 +593,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
     const saved = saveWidgetConfig({
       workspaceId,
       agentId,
-      title: (body.title || 'SynapseFlow Copilot').trim().slice(0, 80),
+      title: (body.title || 'TuniFlow Copilot').trim().slice(0, 80),
       primaryColor,
       logoUrl,
       welcomeMessage: (body.welcomeMessage || 'Bonjour ! Comment puis-je vous aider ?').trim().slice(0, 300),
@@ -659,19 +664,23 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       });
 
       if (body.stream) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-
-        res.write(
-          `event: meta\ndata: ${JSON.stringify({
-            citations: prepared.citations,
-            confidencePct: prepared.confidencePct,
-            handoffTriggered: prepared.handoffTriggered,
-            executionTrace: prepared.executionTrace,
-            language: prepared.detectedLanguage,
-          })}\n\n`
-        );
+        let sseStarted = false;
+        const startSse = () => {
+          if (sseStarted) return;
+          sseStarted = true;
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.write(
+            `event: meta\ndata: ${JSON.stringify({
+              citations: prepared.citations,
+              confidencePct: prepared.confidencePct,
+              handoffTriggered: prepared.handoffTriggered,
+              executionTrace: prepared.executionTrace,
+              language: prepared.detectedLanguage,
+            })}\n\n`
+          );
+        };
 
         let fullText = '';
         let usedModel = 'gemini-4-hydrogen';
@@ -681,9 +690,18 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
           prepared.systemInstruction,
           isTransientUpstreamError
         )) {
+          startSse();
           fullText += part.delta;
           usedModel = part.model;
           res.write(`event: token\ndata: ${JSON.stringify({ delta: part.delta })}\n\n`);
+        }
+
+        if (!sseStarted) {
+          const fallback = await generateTextWithFallback(ai, prepared.contents, prepared.systemInstruction);
+          fullText = fallback.text || 'Je n’ai pas pu formuler de réponse.';
+          usedModel = fallback.model;
+          startSse();
+          res.write(`event: token\ndata: ${JSON.stringify({ delta: fullText })}\n\n`);
         }
 
         const latencyMs = Date.now() - started;
@@ -897,21 +915,25 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         locale: body.locale,
       });
 
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-
-      res.write(
-        `event: meta\ndata: ${JSON.stringify({
-          citations: prepared.citations,
-          confidencePct: prepared.confidencePct,
-          handoffTriggered: prepared.handoffTriggered,
-          executionTrace: prepared.executionTrace,
-          detectedIntent: prepared.detectedIntent,
-          language: prepared.detectedLanguage,
-          channel,
-        })}\n\n`
-      );
+      let sseStarted = false;
+      const startSse = () => {
+        if (sseStarted) return;
+        sseStarted = true;
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.write(
+          `event: meta\ndata: ${JSON.stringify({
+            citations: prepared.citations,
+            confidencePct: prepared.confidencePct,
+            handoffTriggered: prepared.handoffTriggered,
+            executionTrace: prepared.executionTrace,
+            detectedIntent: prepared.detectedIntent,
+            language: prepared.detectedLanguage,
+            channel,
+          })}\n\n`
+        );
+      };
 
       let fullText = '';
       let usedModel = 'gemini-4-hydrogen';
@@ -921,9 +943,18 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         prepared.systemInstruction,
         isTransientUpstreamError
       )) {
+        startSse();
         fullText += chunk.delta;
         usedModel = chunk.model;
         res.write(`event: token\ndata: ${JSON.stringify({ delta: chunk.delta })}\n\n`);
+      }
+
+      if (!sseStarted) {
+        const fallback = await generateTextWithFallback(ai, prepared.contents, prepared.systemInstruction);
+        fullText = fallback.text || 'Je n’ai pas pu formuler de réponse.';
+        usedModel = fallback.model;
+        startSse();
+        res.write(`event: token\ndata: ${JSON.stringify({ delta: fullText })}\n\n`);
       }
 
       const latencyMs = Date.now() - started;
@@ -1395,13 +1426,13 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       let emailDeliveryStatus: 'sent' | 'recorded_no_smtp' | 'failed' = 'recorded_no_smtp';
 
       if (resendKey) {
-        const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || 'SynapseFlow <onboarding@resend.dev>';
+        const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || 'TuniFlow <onboarding@resend.dev>';
         const subject =
           mode === 'demo'
-            ? 'Votre demande de démo personnalisée SynapseFlow'
-            : 'Bienvenue sur SynapseFlow — Votre essai gratuit 14 jours';
+            ? 'Votre demande de démo personnalisée TuniFlow'
+            : 'Bienvenue sur TuniFlow — Votre essai gratuit 14 jours';
         const html = `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
-          <h2>SynapseFlow</h2>
+          <h2>TuniFlow</h2>
           <p>Bonjour${company ? ` (${company})` : ''},</p>
           <p>${
             mode === 'demo'

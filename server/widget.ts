@@ -20,7 +20,7 @@ export function buildEmbedWidgetScript(defaultOrigin: string): string {
   var workspaceId = (script && script.getAttribute('data-workspace')) || '';
   var rawColor = (script && script.getAttribute('data-color')) || '#7c3aed';
   var color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#7c3aed';
-  var title = (script && script.getAttribute('data-title')) || 'SynapseFlow Copilot';
+  var title = (script && script.getAttribute('data-title')) || 'TuniFlow Copilot';
   var logoUrl = (script && script.getAttribute('data-logo')) || '';
   var locale = (script && script.getAttribute('data-lang')) || 'auto';
   var welcomeMsg = 'Bonjour ! Comment puis-je vous aider aujourd’hui ?';
@@ -69,7 +69,7 @@ export function buildEmbedWidgetScript(defaultOrigin: string): string {
   var launcher = document.createElement('button');
   launcher.className = 'sf-launcher';
   launcher.type = 'button';
-  launcher.setAttribute('aria-label', 'Ouvrir l’assistant SynapseFlow');
+  launcher.setAttribute('aria-label', 'Ouvrir l’assistant TuniFlow');
   launcher.textContent = '💬';
 
   var panel = document.createElement('div');

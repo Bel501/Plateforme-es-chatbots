@@ -3,23 +3,23 @@ import { Check, Copy, Terminal } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 const CODE_SNIPPETS = {
-  nodejs: `import { SynapseClient } from '@synapseflow/sdk';
+  nodejs: `import { TuniFlowClient } from '@tuniflow/sdk';
 
-const client = new SynapseClient({ apiKey: process.env.SYNAPSE_KEY });
+const client = new TuniFlowClient({ apiKey: process.env.TUNIFLOW_KEY });
 
 const reply = await client.agents.chat({
   agentId: 'agt_support_fr_ar',
   channel: 'whatsapp',
-  locale: 'auto', // Détecte FR, AR, EN
+  locale: 'auto', // Détecte FR, AR, Derja, EN
   message: 'Où est ma commande #4821 ?',
   ragSources: ['kb_orders_2026']
 });
 
 console.log(reply.text, reply.latencyMs);`,
 
-  python: `from synapseflow import SynapseClient
+  python: `from tuniflow import TuniFlowClient
 
-client = SynapseClient(api_key="syn_live_94f8a...")
+client = TuniFlowClient(api_key="syn_live_94f8a...")
 
 reply = client.agents.chat(
     agent_id="agt_support_fr_ar",

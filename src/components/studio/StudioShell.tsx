@@ -445,7 +445,7 @@ export default function StudioShell({
   }
 
   const activeNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label || 'Studio';
-  const actorEmail = user.email || 'user@synapseflow.io';
+  const actorEmail = user.email || 'user@tuniflow.tn';
 
   return (
     <div className="bg-grid-pattern flex min-h-screen">
