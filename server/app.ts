@@ -128,41 +128,97 @@ function withTimeout<T>(promise: Promise<T>, ms = 10000): Promise<T> {
   });
 }
 
+const DEMO_CACHE_TTL_MS = 5 * 60_000;
+const demoResponseCache = new Map<
+  string,
+  { text: string; model: string; language: 'FR' | 'AR' | 'EN'; confidencePct: number; expiresAt: number }
+>();
+
+function getDemoCacheKey(params: {
+  message: string;
+  channel: string;
+  history?: unknown[];
+  workspaceId?: string;
+  systemPrompt?: string;
+  ragChunks?: unknown[];
+  flowNodes?: unknown[];
+}): string | null {
+  if (
+    params.workspaceId ||
+    params.systemPrompt ||
+    (Array.isArray(params.history) && params.history.length > 0) ||
+    (Array.isArray(params.ragChunks) && params.ragChunks.length > 0) ||
+    (Array.isArray(params.flowNodes) && params.flowNodes.length > 0)
+  ) {
+    return null;
+  }
+  return `${params.channel.toLowerCase()}::${params.message.toLowerCase().replace(/\s+/g, ' ').trim()}`;
+}
+
+function readDemoCache(key: string | null) {
+  if (!key) return null;
+  const hit = demoResponseCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    demoResponseCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function writeDemoCache(
+  key: string | null,
+  value: { text: string; model: string; language: 'FR' | 'AR' | 'EN'; confidencePct: number }
+) {
+  if (!key || !value.text) return;
+  if (demoResponseCache.size >= 80) {
+    const oldest = demoResponseCache.keys().next().value;
+    if (oldest) demoResponseCache.delete(oldest);
+  }
+  demoResponseCache.set(key, { ...value, expiresAt: Date.now() + DEMO_CACHE_TTL_MS });
+}
+
 async function generateTextWithFallback(
   ai: GoogleGenAI,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
   systemInstruction: string
 ): Promise<{ text: string; model: string }> {
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        },
-      }),
-      6500
-    );
-    return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
-  } catch (primaryErr) {
-    if (!isTransientUpstreamError(primaryErr)) {
-      throw primaryErr;
+  let primaryErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        }),
+        6000
+      );
+      return { text: response.text?.trim() || '', model: 'gemini-3.1-flash-lite' };
+    } catch (err) {
+      primaryErr = err;
+      if (!isTransientUpstreamError(err)) throw err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
     }
-    const fallbackResponse = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      }),
-      7500
-    );
-    return { text: fallbackResponse.text?.trim() || '', model: 'gemini-4-hydrogen' };
   }
+  if (!isTransientUpstreamError(primaryErr)) {
+    throw primaryErr;
+  }
+  const fallbackResponse = await withTimeout(
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    }),
+    7000
+  );
+  return { text: fallbackResponse.text?.trim() || '', model: 'gemini-4-hydrogen' };
 }
 
 async function extractPdfTextWithGemini(ai: GoogleGenAI, base64Pdf: string): Promise<string> {
@@ -830,6 +886,35 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
 
       const ai = getGeminiClient();
       const channel = typeof body.channel === 'string' ? body.channel : 'Web Widget';
+      const cacheKey = getDemoCacheKey({
+        message,
+        channel,
+        history: body.history,
+        workspaceId: body.workspaceId,
+        systemPrompt: body.systemPrompt,
+        ragChunks: body.ragChunks,
+        flowNodes: body.flowNodes,
+      });
+      const cached = readDemoCache(cacheKey);
+      if (cached) {
+        recordConfidenceAndApiMetric(cached.confidencePct, false);
+        res.json({
+          text: cached.text,
+          language: cached.language,
+          latencyMs: Math.max(1, Date.now() - started),
+          channel,
+          model: cached.model,
+          usedSources: [],
+          citations: [],
+          confidencePct: cached.confidencePct,
+          handoffTriggered: false,
+          executionTrace: [],
+          detectedIntent: 'information_generale',
+          quota: quotaCheck,
+        });
+        return;
+      }
+
       const chunksSource =
         Array.isArray(body.ragChunks) && body.ragChunks.length > 0
           ? body.ragChunks
@@ -855,6 +940,12 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       const latencyMs = Date.now() - started;
       const language = detectLanguageCode(replyText);
       recordConfidenceAndApiMetric(prepared.confidencePct, false);
+      writeDemoCache(cacheKey, {
+        text: replyText,
+        model: result.model,
+        language,
+        confidencePct: prepared.confidencePct,
+      });
 
       res.json({
         text: replyText,
@@ -918,6 +1009,49 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
 
       const ai = getGeminiClient();
       const channel = typeof body.channel === 'string' ? body.channel : 'Web Widget';
+      const cacheKey = getDemoCacheKey({
+        message,
+        channel,
+        history: body.history,
+        workspaceId: body.workspaceId,
+        systemPrompt: body.systemPrompt,
+        ragChunks: body.ragChunks,
+        flowNodes: body.flowNodes,
+      });
+      const cached = readDemoCache(cacheKey);
+      if (cached) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.write(
+          `event: meta\ndata: ${JSON.stringify({
+            citations: [],
+            confidencePct: cached.confidencePct,
+            handoffTriggered: false,
+            executionTrace: [],
+            detectedIntent: 'information_generale',
+            language: cached.language,
+            channel,
+          })}\n\n`
+        );
+        res.write(`event: token\ndata: ${JSON.stringify({ delta: cached.text })}\n\n`);
+        res.write(
+          `event: done\ndata: ${JSON.stringify({
+            latencyMs: Math.max(1, Date.now() - started),
+            model: cached.model,
+            language: cached.language,
+            channel,
+            citations: [],
+            confidencePct: cached.confidencePct,
+            handoffTriggered: false,
+            executionTrace: [],
+            quota: quotaCheck,
+          })}\n\n`
+        );
+        res.end();
+        return;
+      }
+
       const chunksSource =
         Array.isArray(body.ragChunks) && body.ragChunks.length > 0
           ? body.ragChunks
@@ -959,7 +1093,7 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       };
 
       let fullText = '';
-      let usedModel = 'gemini-4-hydrogen';
+      let usedModel = 'gemini-3.1-flash-lite';
       for await (const chunk of streamGeminiWithFallback(
         ai,
         prepared.contents,
@@ -983,6 +1117,12 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
       const latencyMs = Date.now() - started;
       const finalLang = detectLanguageCode(fullText || message);
       recordConfidenceAndApiMetric(prepared.confidencePct, false);
+      writeDemoCache(cacheKey, {
+        text: fullText,
+        model: usedModel,
+        language: finalLang,
+        confidencePct: prepared.confidencePct,
+      });
 
       res.write(
         `event: done\ndata: ${JSON.stringify({
