@@ -97,7 +97,12 @@ interface PersistedState {
   securityMetrics: SecurityMetricsSnapshot;
 }
 
-const STATE_FILE = path.resolve(process.cwd(), '.synapseflow-state.json');
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+const STATE_FILE = IS_SERVERLESS
+  ? '/tmp/.synapseflow-state.json'
+  : path.resolve(process.cwd(), '.synapseflow-state.json');
 
 const defaultState = (): PersistedState => ({
   apiKeys: {},

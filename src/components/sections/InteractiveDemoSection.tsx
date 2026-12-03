@@ -178,8 +178,47 @@ export default function InteractiveDemoSection() {
           }
         }
       }
+
+      if (!streamText.trim()) {
+        const fallbackRes = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            history: nextHistory,
+            channel,
+            locale: lang,
+          }),
+        });
+        const fallbackData = (await fallbackRes.json().catch(() => ({}))) as {
+          text?: string;
+          language?: string;
+          latencyMs?: number;
+          citations?: RagCitation[];
+          confidencePct?: number;
+          error?: string;
+        };
+        if (fallbackRes.ok && fallbackData.text) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === botId
+                ? {
+                    ...m,
+                    text: fallbackData.text || '',
+                    citations: fallbackData.citations,
+                    confidencePct: fallbackData.confidencePct,
+                    meta: `${fallbackData.language || lang.toUpperCase()} · ${channel} · ${fallbackData.latencyMs ?? 180} ms`,
+                  }
+                : m
+            )
+          );
+        } else {
+          setErrorMsg(fallbackData.error || 'Le serveur IA est inaccessible.');
+          setMessages((prev) => prev.filter((m) => m.id !== botId));
+        }
+      }
     } catch {
-      setErrorMsg('Impossible de joindre le serveur IA (/api/ai/chat/stream).');
+      setErrorMsg('Impossible de joindre le serveur IA.');
       setMessages((prev) => prev.filter((m) => m.id !== botId));
     } finally {
       setTyping(false);
