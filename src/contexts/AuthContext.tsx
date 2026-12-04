@@ -438,8 +438,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Connexion Google interrompue.';
-      setAuthError(msg);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+        setAuthError(
+          `Domaine non autorisé (${host}). Ajoutez « ${host} » dans Firebase Console → Authentication → Settings → Domaines autorisés.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Fenêtre pop-up bloquée par le navigateur. Autorisez les pop-ups puis réessayez.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Connexion Google annulée avant la fin.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Connexion Google interrompue.';
+        setAuthError(msg);
+      }
     }
   };
 
