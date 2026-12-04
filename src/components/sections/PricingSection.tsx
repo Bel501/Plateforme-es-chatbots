@@ -56,6 +56,10 @@ export default function PricingSection({ onOpenModal }: PricingSectionProps) {
               <span>{t.pricing.annual}</span>
             </button>
           </div>
+
+          <p className="mt-4 text-xs text-slate-600 dark:text-slate-300 sm:text-sm">
+            {t.pricing.paymentNote}
+          </p>
         </div>
 
         <div className="mt-14 grid gap-8 lg:grid-cols-3">
@@ -83,7 +87,7 @@ export default function PricingSection({ onOpenModal }: PricingSectionProps) {
 
                 <div className="mt-6 flex items-baseline gap-1.5 tabular-nums">
                   <span className="font-display text-5xl font-bold text-slate-900 dark:text-white">
-                    {annual ? plan.yearly : plan.monthly} €
+                    {annual ? plan.yearly : plan.monthly} {t.pricing.currency}
                   </span>
                   <span className="text-sm text-slate-600 dark:text-slate-400">
                     {t.pricing.perMonth}

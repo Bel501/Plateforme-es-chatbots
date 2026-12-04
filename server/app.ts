@@ -411,14 +411,14 @@ async function extractUrlViaGeminiUrlContext(
   return { ok: true, text };
 }
 
-// Server-side authoritative billing price catalog (in EUR cents)
+// Server-side authoritative billing price catalog (in Tunisian Dinars / millimes: 1 DT = 1000 millimes)
 const PLAN_CATALOG: Record<
   'starter' | 'pro' | 'enterprise',
-  { name: string; monthlyCents: number; yearlyCents: number; quota: number }
+  { name: string; monthlyTnd: number; yearlyTnd: number; monthlyMillimes: number; yearlyMillimes: number; quota: number }
 > = {
-  starter: { name: 'TuniFlow Starter', monthlyCents: 2900, yearlyCents: 27600, quota: 10000 },
-  pro: { name: 'TuniFlow Pro', monthlyCents: 8900, yearlyCents: 85200, quota: 100000 },
-  enterprise: { name: 'TuniFlow Enterprise', monthlyCents: 29900, yearlyCents: 286800, quota: 1000000 },
+  starter: { name: 'TuniFlow Starter', monthlyTnd: 19, yearlyTnd: 180, monthlyMillimes: 19000, yearlyMillimes: 180000, quota: 10000 },
+  pro: { name: 'TuniFlow Pro', monthlyTnd: 49, yearlyTnd: 468, monthlyMillimes: 49000, yearlyMillimes: 468000, quota: 100000 },
+  enterprise: { name: 'TuniFlow Enterprise', monthlyTnd: 149, yearlyTnd: 1428, monthlyMillimes: 149000, yearlyMillimes: 1428000, quota: 1000000 },
 };
 
 function isPrivateOrDisallowedIp(ip: string): boolean {
@@ -1723,23 +1723,36 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
     }
   });
 
-  // 6. Billing & Stripe Checkout Session
+  // 6. Billing & Local TND / Checkout Session
   app.post('/api/billing/checkout', async (req: Request, res: Response) => {
     try {
       const body = req.body as {
         plan?: 'starter' | 'pro' | 'enterprise';
         billingCycle?: 'monthly' | 'annual' | 'yearly';
+        paymentMethod?: 'd17' | 'flouci_cib' | 'virement' | 'carte_internationale';
         workspaceId?: string;
         userEmail?: string;
       };
 
       const planKey = body.plan && body.plan in PLAN_CATALOG ? body.plan : 'pro';
       const billingCycle = body.billingCycle === 'monthly' ? 'monthly' : 'annual';
+      const paymentMethod =
+        body.paymentMethod === 'flouci_cib' ||
+        body.paymentMethod === 'virement' ||
+        body.paymentMethod === 'carte_internationale'
+          ? body.paymentMethod
+          : 'd17';
+      const paymentLabels: Record<'d17' | 'flouci_cib' | 'virement' | 'carte_internationale', string> = {
+        d17: 'D17 / e-Dinar',
+        flouci_cib: 'Flouci / Carte CIB',
+        virement: 'Virement bancaire (DT)',
+        carte_internationale: 'Carte internationale',
+      };
       const catalogItem = PLAN_CATALOG[planKey];
-      const amountCents = billingCycle === 'annual' ? catalogItem.yearlyCents : catalogItem.monthlyCents;
+      const amountTnd = billingCycle === 'annual' ? catalogItem.yearlyTnd : catalogItem.monthlyTnd;
       const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
 
-      if (stripeKey) {
+      if (stripeKey && paymentMethod === 'carte_internationale') {
         const origin = process.env.APP_URL?.trim() || `http://localhost:${PORT}`;
         const params = new URLSearchParams();
         params.set('mode', 'subscription');
@@ -1749,11 +1762,12 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         if (body.workspaceId) params.set('metadata[workspaceId]', body.workspaceId);
         params.set('metadata[plan]', planKey);
         params.set('metadata[billingCycle]', billingCycle);
+        params.set('metadata[paymentMethod]', paymentMethod);
         params.set('line_items[0][quantity]', '1');
         params.set('line_items[0][price_data][currency]', 'eur');
-        params.set('line_items[0][price_data][unit_amount]', String(amountCents));
+        params.set('line_items[0][price_data][unit_amount]', String(Math.round((amountTnd / 3.35) * 100)));
         params.set('line_items[0][price_data][recurring][interval]', billingCycle === 'annual' ? 'year' : 'month');
-        params.set('line_items[0][price_data][product_data][name]', catalogItem.name);
+        params.set('line_items[0][price_data][product_data][name]', `${catalogItem.name} (${amountTnd} DT)`);
 
         const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
           method: 'POST',
@@ -1776,6 +1790,8 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
           plan: planKey,
           billingCycle,
           quota: catalogItem.quota,
+          currency: 'TND',
+          amountTnd,
         });
         return;
       }
@@ -1789,9 +1805,11 @@ export function createApiApp(portHint = DEFAULT_PORT): express.Express {
         mode: 'sandbox',
         plan: planKey,
         billingCycle,
+        paymentMethod,
         quota: catalogItem.quota,
-        amountEur: amountCents / 100,
-        message: 'Plan activé en mode Sandbox (ajoutez STRIPE_SECRET_KEY pour Stripe Live).',
+        currency: 'TND',
+        amountTnd,
+        message: `Forfait ${catalogItem.name} activé (${amountTnd} DT · ${paymentLabels[paymentMethod]}) en mode Sandbox.`,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur de facturation.';

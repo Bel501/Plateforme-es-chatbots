@@ -22,12 +22,21 @@ interface TeamBillingViewProps {
 
 const PLAN_DETAILS: Record<
   PlanTier,
-  { name: string; monthlyEur: number; annualEur: number; quota: number }
+  { name: string; monthlyTnd: number; annualTnd: number; quota: number }
 > = {
-  starter: { name: 'Starter', monthlyEur: 29, annualEur: 23, quota: 10000 },
-  pro: { name: 'Pro', monthlyEur: 89, annualEur: 71, quota: 100000 },
-  enterprise: { name: 'Enterprise', monthlyEur: 299, annualEur: 239, quota: 1000000 },
+  starter: { name: 'Starter', monthlyTnd: 19, annualTnd: 15, quota: 10000 },
+  pro: { name: 'Pro', monthlyTnd: 49, annualTnd: 39, quota: 100000 },
+  enterprise: { name: 'Enterprise', monthlyTnd: 149, annualTnd: 119, quota: 1000000 },
 };
+
+type TunisianPaymentMethod = 'd17' | 'flouci_cib' | 'virement' | 'carte_internationale';
+
+const PAYMENT_METHODS: Array<{ id: TunisianPaymentMethod; label: string }> = [
+  { id: 'd17', label: 'D17 / e-Dinar (La Poste)' },
+  { id: 'flouci_cib', label: 'Flouci / Carte CIB' },
+  { id: 'virement', label: 'Virement bancaire (Facture DT)' },
+  { id: 'carte_internationale', label: 'Carte internationale' },
+];
 
 export default function TeamBillingView({
   workspace,
@@ -52,6 +61,7 @@ export default function TeamBillingView({
 
   // Billing
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(workspace.billingCycle);
+  const [paymentMethod, setPaymentMethod] = useState<TunisianPaymentMethod>('d17');
   const [checkingOut, setCheckingOut] = useState<PlanTier | null>(null);
   const [simulatingWebhook, setSimulatingWebhook] = useState(false);
   const [billingNotice, setBillingNotice] = useState('');
@@ -191,6 +201,7 @@ export default function TeamBillingView({
         body: JSON.stringify({
           plan,
           billingCycle,
+          paymentMethod,
           workspaceId: workspace.id,
           userEmail,
         }),
@@ -317,7 +328,7 @@ export default function TeamBillingView({
               >
                 <Webhook className="h-3.5 w-3.5" />
                 <span>
-                  {simulatingWebhook ? 'Envoi webhook…' : 'Simuler webhook Stripe (Sandbox)'}
+                  {simulatingWebhook ? 'Confirmation…' : 'Simuler paiement TND (Sandbox)'}
                 </span>
               </button>
             )}
@@ -344,6 +355,28 @@ export default function TeamBillingView({
           </div>
         </div>
 
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-white/10 dark:bg-white/[0.03]">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Moyen de paiement en Tunisie :
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {PAYMENT_METHODS.map((pm) => (
+              <button
+                key={pm.id}
+                type="button"
+                onClick={() => setPaymentMethod(pm.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  paymentMethod === pm.id
+                    ? 'bg-cyan-600 text-white'
+                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                {pm.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {billingNotice && (
           <p className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
             {billingNotice}
@@ -354,7 +387,7 @@ export default function TeamBillingView({
           {(['starter', 'pro', 'enterprise'] as const).map((tier) => {
             const p = PLAN_DETAILS[tier];
             const isCurrent = workspace.plan === tier && workspace.billingCycle === billingCycle;
-            const price = billingCycle === 'annual' ? p.annualEur : p.monthlyEur;
+            const price = billingCycle === 'annual' ? p.annualTnd : p.monthlyTnd;
             return (
               <div
                 key={tier}
@@ -368,8 +401,13 @@ export default function TeamBillingView({
                   {p.name}
                 </p>
                 <p className="mt-2 font-display text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                  {price} € <span className="text-xs font-normal text-slate-500">/ mois</span>
+                  {price} DT <span className="text-xs font-normal text-slate-500">/ mois</span>
                 </p>
+                {billingCycle === 'annual' && (
+                  <p className="mt-0.5 text-[11px] text-cyan-700 dark:text-cyan-300 tabular-nums">
+                    Soit {(price * 12).toLocaleString('fr-FR')} DT / an
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {p.quota.toLocaleString('fr-FR')} messages inclus
                 </p>

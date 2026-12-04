@@ -348,7 +348,7 @@ Règles :
 - Réponds toujours dans la langue de l'utilisateur (français, arabe, derja ou anglais).
 - Sois précis, concis (3-5 phrases max), professionnel et orienté solution.
 - Mentionne les capacités clés si pertinent : constructeur visuel drag-and-drop, RAG vectoriel (PDF/URL/Notion), widget web 1-ligne, intégrations WhatsApp Business / Slack / Messenger / Telegram avec webhooks HMAC-SHA256, API REST & SDK TypeScript/Python, hébergement sécurisé conforme RGPD (AES-256).
-- Plans tarifaires : Essai gratuit 14 jours (5 000 messages), Starter 29€/mois (23€/mois annuel), Pro 89€/mois (71€/mois annuel), Enterprise 299€/mois (239€/mois annuel, SSO SAML, RBAC).`;
+- Plans tarifaires (en Dinars Tunisiens) : Essai gratuit 14 jours sans carte (5 000 messages), Starter 19 DT/mois (15 DT/mois en annuel), Pro 49 DT/mois (39 DT/mois en annuel), Enterprise 149 DT/mois (119 DT/mois en annuel, SSO SAML, RBAC). Paiement simple en Tunisie : D17, Flouci, e-Dinar, carte CIB ou virement bancaire local.`;
 
   const history = Array.isArray(params.history) ? params.history.slice(-8) : [];
   const contents = [

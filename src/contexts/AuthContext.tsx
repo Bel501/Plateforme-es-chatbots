@@ -242,7 +242,7 @@ async function bootstrapUserWorkspace(firebaseUser: User): Promise<string> {
   const chunkRef = doc(db, 'workspaces', wsId, 'knowledgeDocs', 'kb_guide_rag', 'chunks', 'chk_0');
   batch2.set(chunkRef, {
     ownerId: firebaseUser.uid,
-    text: 'Politique SAV 2026 : Livraison express 24-48h en Europe et au Maghreb. Retours gratuits sous 30 jours via portail client. Plans Starter (29€/mois), Pro (89€/mois) et Enterprise (299€/mois) avec conformité RGPD UE.',
+    text: 'Politique SAV 2026 : Livraison express 24-48h en Tunisie et au Maghreb. Retours gratuits sous 30 jours via portail client. Plans Starter (19 DT/mois), Pro (49 DT/mois) et Enterprise (149 DT/mois) payables en Dinars Tunisiens par D17, Flouci, e-Dinar, carte CIB ou virement bancaire.',
     embedding: [],
     createdAt: ts2,
   });
